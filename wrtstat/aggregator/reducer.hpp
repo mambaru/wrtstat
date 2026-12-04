@@ -6,6 +6,7 @@
 #include <limits>
 #include <memory>
 #include <algorithm>
+#include <cstdint>
 
 
 namespace wrtstat {
@@ -63,13 +64,12 @@ public:
 private:
   
 
-  void nth_element_(size_t l, size_t i);
-  value_type get_nth_(size_t l, size_t i);
 
   void add_( value_type v);
+  void reservoir_( value_type v );
 
 private:
-  const reducer_options _opt;
+  reducer_options _opt;
   reducer_options::mode _current_mode = reducer_options::mode::sorting;
   bool _empty = true;
   value_type _min = std::numeric_limits<value_type>::max();
@@ -81,6 +81,9 @@ private:
   size_t _average_count = 0;
   double _average = 0.0;
   data_list _data;
+  // Состояние генератора резервуара и признак, что уровни могли измениться после сортировки
+  uint64_t _rng = 0;
+  bool _resampled = false;
 };
 
 

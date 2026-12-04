@@ -5,8 +5,8 @@ namespace wrtstat {
 
 aggregator_registry::aggregator_registry(const options_type& opt)
   : _opt(opt)
-  , _dict(opt.id_init, opt.id_step)
   , _pool(opt.reducer_limit, opt.pool_size)
+  , _dict(opt.id_init, opt.id_step)
   , initializer_(opt.initializer)
 { }
 
@@ -47,18 +47,13 @@ aggregator_registry::aggregated_ptr aggregator_registry::pop(id_t id) const
 void aggregator_registry::pop_all(named_aggregated_list* ag_list) const
 {
   if ( ag_list == nullptr ) return;
-
-  read_lock<mutex_type> lk(_mutex);
-  this->pop_(ag_list, &aggregator_type::pop, false);
-
+  this->pop_(ag_list, false);
 }
 
 void aggregator_registry::force_pop_all(named_aggregated_list* ag_list) const
 {
   if ( ag_list == nullptr ) return;
-
-  read_lock<mutex_type> lk(_mutex);
-  this->pop_(ag_list, &aggregator_type::force_pop, true);
+  this->pop_(ag_list, true);
 }
 
 
@@ -78,6 +73,13 @@ id_t aggregator_registry::create_aggregator(const std::string& name, time_type n
 {
   if ( name.empty() )
     return bad_id;
+
+  {
+    read_lock<mutex_type> lk(_mutex);
+    id_t id = bad_id;
+    if ( this->find_(name, &id) != nullptr )
+      return id;
+  }
 
   std::lock_guard<mutex_type> lk(_mutex);
   id_t id = _dict.create_id( name );
@@ -107,7 +109,25 @@ id_t aggregator_registry::create_aggregator(const std::string& name, time_type n
 
 aggregator_registry::aggregator_ptr aggregator_registry::get_aggregator(const std::string& name, time_type now)
 {
+  {
+    read_lock<mutex_type> lk(_mutex);
+    if ( auto p = this->find_(name, nullptr) )
+      return p;
+  }
   return this->get_aggregator( this->create_aggregator(name, now) );
+}
+
+aggregator_registry::aggregator_ptr aggregator_registry::find_(const std::string& name, id_t* id) const
+{
+  id_t found_id = _dict.get_id(name);
+  if ( found_id == bad_id )
+    return nullptr;
+  size_t pos = _dict.id2pos(found_id);
+  if ( pos >= _agarr.size() || _agarr[pos] == nullptr )
+    return nullptr;
+  if ( id != nullptr )
+    *id = found_id;
+  return _agarr[pos];
 }
 
 aggregator_registry::aggregator_ptr aggregator_registry::get_aggregator(id_t id) const
@@ -241,10 +261,15 @@ aggregator_registry::composite_pusher_t aggregator_registry::create_composite_pu
 
 void aggregator_registry::enable(bool value)
 {
-  std::lock_guard<mutex_type> lk(_mutex);
+  std::lock_guard<std::mutex> elk(_enable_mutex);
+  aggregator_list agarr;
+  {
+    std::lock_guard<mutex_type> lk(_mutex);
+    this->_enabled = value;
+    agarr = _agarr;
+  }
 
-  this->_enabled = value;
-  for (auto a : _agarr)
+  for (const auto& a : agarr)
   {
     if ( a!=nullptr )
       a->enable(value);
@@ -269,21 +294,30 @@ bool aggregator_registry::del(const std::string& name)
   return this->_dict.free(id);
 }
 
-void aggregator_registry::pop_(named_aggregated_list* ag_list, aggregated_ptr (aggregator_type::*pop_fun)(), bool force) const
+void aggregator_registry::pop_(named_aggregated_list* ag_list, bool force) const
 {
-  size_t size = _agarr.size();
-  ag_list->reserve(size);
-  for ( size_t i = 0 ; i < size; ++i)
+  std::vector< std::pair<std::string, aggregator_ptr> > snapshot;
   {
-    size_t id = _dict.pos2id(i);
-    if ( auto p = this->get_aggregator(id) )
+    read_lock<mutex_type> lk(_mutex);
+    snapshot.reserve(_agarr.size());
+    for ( size_t i = 0 ; i < _agarr.size(); ++i)
     {
-      p->separate(force);
-      if (aggregated_ptr ag = (p.get()->*pop_fun)())
-      {
-        ag_list->push_back( std::make_pair(_dict.get_name(id), std::move(ag) ) );
-      }
+      if ( _agarr[i] != nullptr )
+        snapshot.emplace_back( _dict.get_name( _dict.pos2id(i) ), _agarr[i] );
     }
+  }
+
+  ag_list->reserve( ag_list->size() + snapshot.size() );
+  for ( auto& item : snapshot )
+  {
+    item.second->separate(force);
+    aggregated_ptr ag = item.second->pop();
+    // При принудительном сборе окно, которое ещё накапливается, забираем только когда очередь закрытых окон пуста,
+    // иначе окно, закрытое separate(), осталось бы в очереди и было потеряно
+    if ( ag == nullptr && force )
+      ag = item.second->force_pop();
+    if ( ag != nullptr )
+      ag_list->push_back( std::make_pair( std::move(item.first), std::move(ag) ) );
   }
 }
 

@@ -40,9 +40,10 @@ public:
   size_t size(size_t* data_size, size_t* capacity) const;
 
 private:
-  aggregator_map_t _aggregator_map;
   options_type _opt;
+  // _pool объявлен раньше _aggregator_map: аллокаторы агрегаторов ссылаются на пул
   pool<empty_mutex> _pool;
+  aggregator_map_t _aggregator_map;
 };
 
 }

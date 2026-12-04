@@ -14,7 +14,7 @@ public:
 
   dict(id_t initial, id_t step)
     : _counter(initial)
-    , _step(step)
+    , _step(step!=0 ? step : 1)
   {
   }
 
@@ -65,7 +65,7 @@ public:
     _free.insert( itr->first );
     _dict.erase( itr->second );
     _index.erase( itr );
-    return false;
+    return true;
   }
 
   bool free(const std::string& name)
@@ -89,11 +89,14 @@ public:
     return (id + _step - 1) / _step;
   }
 
-  // 3 8 13 18
-  // 2 : 2*5 + 18%5 = 13
+  // Обратная к id2pos. Для id_init=3, id_step=5: id 8 13 18 -> pos 2 3 4
+  // 3 : (3-1)*5 + 18%5 = 13
   size_t pos2id(id_t pos) const
   {
-    return pos*_step + _counter%_step;
+    id_t rest = _counter%_step;
+    if ( rest == 0 )
+      return pos*_step;
+    return pos == 0 ? bad_id : (pos - 1)*_step + rest;
   }
 
 private:

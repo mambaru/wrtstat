@@ -49,17 +49,19 @@ public:
   data_ptr create()
   {
     data_ptr d;
-    if ( this->empty() )
-    {
-      d = data_ptr(new data_type);
-      d->resize(_item_size, value_type() );
-      d->clear();
-    }
-    else
     {
       std::lock_guard<mutex_type> lk(_mutex);
-      d = std::move(_pool.back());
-      _pool.pop_back();
+      if ( !_pool.empty() )
+      {
+        d = std::move(_pool.back());
+        _pool.pop_back();
+      }
+    }
+
+    if ( d == nullptr )
+    {
+      d = data_ptr(new data_type);
+      d->reserve(_item_size);
     }
     return d;
   }
@@ -72,17 +74,14 @@ public:
     if ( this->filled() )
       return d;
 
-    if ( d->capacity() > _item_size )
-    {
-      d->resize(_item_size);
-      d->shrink_to_fit();
-    }
-    else
-      d->resize(_item_size, value_type());
-
     d->clear();
+    if ( d->capacity() > _item_size )
+      d->shrink_to_fit();
+    d->reserve(_item_size);
 
     std::lock_guard<mutex_type> lk(_mutex);
+    if ( _pool.size() >= _pool_size )
+      return d;
     _pool.push_back( std::move(d) );
     return nullptr;
   }

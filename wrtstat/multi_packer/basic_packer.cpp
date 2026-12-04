@@ -308,12 +308,13 @@ request::multi_push::ptr basic_packer::multi_pop()
 
       if ( _opt.data_limit != 0 )
       {
-        if ( p->data.size() > data_limit )
+        data_type& last_data = res->data.back().data;
+        if ( last_data.size() > data_limit )
         {
-          p->data.resize(data_limit);
+          last_data.resize(data_limit);
           break;
         }
-        data_limit -= p->data.size();
+        data_limit -= last_data.size();
         if ( data_limit==0 )
           break;
       }

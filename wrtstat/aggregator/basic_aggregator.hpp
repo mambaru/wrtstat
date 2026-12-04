@@ -27,12 +27,12 @@ public:
   bool add(time_type ts_now, const data_type& v, size_type count);
   bool add( const reduced_data& v);
 
-  bool push( time_type ts_now, value_type v, size_type count, aggregated_handler handler);
-  bool push( time_type ts_now, const data_type& v, size_type count, aggregated_handler handler);
-  bool push( const reduced_data& v, aggregated_handler handler);
+  bool push( time_type ts_now, value_type v, size_type count, const aggregated_handler& handler);
+  bool push( time_type ts_now, const data_type& v, size_type count, const aggregated_handler& handler);
+  bool push( const reduced_data& v, const aggregated_handler& handler);
 
   bool separate(bool force = false);
-  bool separate(time_type ts_now, aggregated_handler handler, bool force);
+  bool separate(time_type ts_now, const aggregated_handler& handler, bool force);
 
   aggregated_ptr pop();
 
@@ -85,8 +85,6 @@ private:
   size_t reduce_(data_type& d) const;
 
   void aggregate0_();
-
-  void aggregate1_(aggregated_handler handler);
 
   static aggregated_ptr aggregate2_(reduced_ptr d);
 

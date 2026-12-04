@@ -1,6 +1,9 @@
 #include <fas/testing.hpp>
 #include <wrtstat/aggregator/reducer.hpp>
 #include <numeric>
+#include <algorithm>
+#include <cmath>
+#include <random>
 
 
 namespace {
@@ -477,6 +480,272 @@ UNIT(array_reducer_33_11_1333, "")
   array_reducer<33,11,1333>(t);
 }
 
+// Эталон: уровни по limit значений, каждый сортируется, позиция i берется
+// с уровня i % N (ранг i). Если в последнем неполном уровне нет ранга i,
+// берется ранг i нулевого уровня.
+std::vector<wrtstat::value_type> reference_reduce(
+  const std::vector<wrtstat::value_type>& in, size_t limit, size_t levels)
+{
+  std::vector<std::vector<wrtstat::value_type>> lv;
+  for ( size_t k = 0; k < in.size() && lv.size() < levels; k += limit )
+  {
+    lv.emplace_back( in.begin() + std::ptrdiff_t(k), in.begin() + std::ptrdiff_t(std::min(in.size(), k + limit)) );
+    std::sort( lv.back().begin(), lv.back().end() );
+  }
+  std::vector<wrtstat::value_type> out;
+  if ( lv.size() < 2 )
+    return out;
+  for ( size_t i = 0; i < limit; ++i )
+  {
+    size_t l = i % lv.size();
+    if ( i >= lv[l].size() )
+      l = 0;
+    out.push_back( lv[l][i] );
+  }
+  return out;
+}
+
+std::vector<wrtstat::value_type> random_values(size_t count, unsigned seed)
+{
+  std::mt19937 gen(seed);
+  std::vector<wrtstat::value_type> v;
+  for ( size_t i = 0; i < count; ++i )
+    v.push_back( static_cast<wrtstat::value_type>( gen() % 100000 ) );
+  return v;
+}
+
+std::vector<wrtstat::value_type> reduce_with(
+  wrtstat::reducer_options::mode m, size_t limit, size_t levels,
+  const std::vector<wrtstat::value_type>& in)
+{
+  wrtstat::reducer_options ro;
+  ro.reducer_limit = limit;
+  ro.reducer_levels = levels;
+  ro.reducer_mode = m;
+  ro.initial_mode = m;
+  wrtstat::reducer r(ro);
+  for ( auto v : in )
+    r.add( v, 1 );
+  return r.detach()->data;
+}
+
+// Режимы sorting и nth обязаны давать один и тот же набор значений,
+// совпадающий с эталоном (диагональная выборка из отсортированных уровней)
+UNIT(reducer_nth_equals_sorting, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  struct config { size_t limit, levels, total; };
+  const config configs[] = {
+    {8, 2, 16}, {8, 3, 24}, {8, 3, 20}, {8, 3, 17}, {16, 4, 64}, {64, 8, 512},
+    {64, 8, 300}, {64, 8, 70}, {100, 5, 500}, {128, 16, 2048}, {33, 7, 150}, {32, 4, 1000},
+    {7, 5, 33}, {50, 32, 1500}, {64, 40, 2600}, {1, 3, 3}, {3, 2, 4}
+  };
+  for ( const config& c : configs )
+  {
+    for ( unsigned seed = 1; seed <= 10; ++seed )
+    {
+      auto in = random_values( c.total, seed );
+      auto expected = reference_reduce( in, c.limit, c.levels );
+      auto sorting = reduce_with( reducer_options::mode::sorting, c.limit, c.levels, in );
+      auto nth = reduce_with( reducer_options::mode::nth, c.limit, c.levels, in );
+      t << equal<expect>( sorting == expected, true ) << "sorting limit=" << c.limit << " levels=" << c.levels << " total=" << c.total << " seed=" << seed << FAS_FL;
+      t << equal<expect>( nth == expected, true ) << "nth limit=" << c.limit << " levels=" << c.levels << " total=" << c.total << " seed=" << seed << FAS_FL;
+    }
+  }
+}
+
+// Окно из values с заданными опциями; возвращает результат detach()
+wrtstat::reducer::reduced_ptr reservoir_window(
+  wrtstat::reducer_options::mode m, size_t limit, size_t levels, bool reservoir,
+  const std::vector<wrtstat::value_type>& in)
+{
+  using namespace wrtstat;
+  reducer_options ro;
+  ro.reducer_limit = limit;
+  ro.reducer_levels = levels;
+  ro.reducer_mode = m;
+  ro.initial_mode = m;
+  ro.reservoir = reservoir;
+  reducer r(ro);
+  for ( auto v : in )
+    r.add( v, 1 );
+  return r.detach();
+}
+
+// Резервуар: при переполнении lossy равен числу значений, не попавших в выборку
+UNIT(reducer_reservoir_lossy, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  const size_t total = 5000;
+  std::vector<value_type> in;
+  for ( size_t i = 0; i < total; ++i )
+    in.push_back( static_cast<value_type>( i ) );
+  for ( auto m : { reducer_options::mode::sorting, reducer_options::mode::nth } )
+  {
+    auto res = reservoir_window( m, 64, 8, true, in );
+    t << is_true<assert>( res != nullptr ) << FAS_FL;
+    t << stop;
+    t << equal<expect, size_t>( res->data.size(), 64ul ) << FAS_FL;
+    t << equal<expect, size_t>( res->count, total ) << FAS_FL;
+    t << equal<expect, size_t>( res->lossy, total - 64 ) << FAS_FL;
+  }
+}
+
+// Тренд внутри окна (значение = номер, окно в 50 раз больше ёмкости):
+// резервуар представляет все окно, без него выборка только из начала
+UNIT(reducer_reservoir_trend, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  const size_t total = 50 * 64 * 8;
+  std::vector<value_type> in;
+  for ( size_t i = 0; i < total; ++i )
+    in.push_back( static_cast<value_type>( i ) );
+
+  for ( auto m : { reducer_options::mode::sorting, reducer_options::mode::nth } )
+  {
+    auto res = reservoir_window( m, 64, 8, true, in );
+    t << is_true<assert>( res != nullptr ) << FAS_FL;
+    t << stop;
+    auto sorted = res->data;
+    std::sort( sorted.begin(), sorted.end() );
+    const double median = static_cast<double>( sorted[ sorted.size() / 2 ] );
+    t << is_true<expect>( std::abs( median - static_cast<double>( total ) / 2.0 ) < 0.05 * static_cast<double>( total ) ) << "median=" << median << FAS_FL;
+    t << is_true<expect>( static_cast<double>( sorted.back() ) > 0.9 * static_cast<double>( total ) ) << FAS_FL;
+
+    // Без резервуара та же выборка остается из первых 512 значений
+    auto plain = reservoir_window( m, 64, 8, false, in );
+    t << is_true<assert>( plain != nullptr ) << FAS_FL;
+    t << stop;
+    t << is_true<expect>( *std::max_element( plain->data.begin(), plain->data.end() ) < 512 ) << FAS_FL;
+  }
+}
+
+// Качество резервуара по многим окнам: ошибка медианы не должна иметь смещения
+// и должна быть близка к режиму nth (в sorting уровни после замен пересортировываются)
+UNIT(reducer_reservoir_quality, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  const size_t limit = 1024, levels = 8;
+  const size_t total = 20 * limit * levels;
+  const int windows = 100;
+  const double range = 100000.0;
+
+  for ( auto m : { reducer_options::mode::sorting, reducer_options::mode::nth } )
+  {
+    double sq = 0.0, bias = 0.0;
+    for ( int w = 0; w < windows; ++w )
+    {
+      std::mt19937_64 gen( 1000 + static_cast<unsigned long long>( w ) );
+      std::vector<value_type> in( total );
+      for ( auto& v : in )
+        v = static_cast<value_type>( gen() % 100000 );
+      std::vector<value_type> truth = in;
+      std::sort( truth.begin(), truth.end() );
+
+      auto res = reservoir_window( m, limit, levels, true, in );
+      auto sample = res->data;
+      std::sort( sample.begin(), sample.end() );
+      const double err = ( static_cast<double>( sample[ sample.size() / 2 ] )
+                         - static_cast<double>( truth[ truth.size() / 2 ] ) ) / range;
+      sq += err * err;
+      bias += err;
+    }
+    const double rmse = std::sqrt( sq / windows );
+    t << is_true<expect>( rmse < 0.01 ) << "rmse=" << rmse << FAS_FL;
+    t << is_true<expect>( std::abs( bias / windows ) < 0.003 ) << "bias=" << bias / windows << FAS_FL;
+  }
+}
+
+// Резервуар детерминирован: одинаковый поток дает одинаковый результат,
+// а копия reducer (get_reduced) повторяет состояние генератора
+UNIT(reducer_reservoir_deterministic, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  std::vector<value_type> in;
+  for ( size_t i = 0; i < 3000; ++i )
+    in.push_back( static_cast<value_type>( (i * 7919) % 10007 ) );
+
+  for ( auto m : { reducer_options::mode::sorting, reducer_options::mode::nth } )
+  {
+    auto a = reservoir_window( m, 64, 8, true, in );
+    auto b = reservoir_window( m, 64, 8, true, in );
+    t << is_true<assert>( a != nullptr && b != nullptr ) << FAS_FL;
+    t << stop;
+    t << is_true<expect>( a->data == b->data ) << FAS_FL;
+
+    reducer_options ro;
+    ro.reducer_limit = 64;
+    ro.reducer_levels = 8;
+    ro.reducer_mode = m;
+    ro.initial_mode = m;
+    ro.reservoir = true;
+    reducer r( ro );
+    for ( auto v : in )
+      r.add( v, 1 );
+    auto copy = r.get_reduced();
+    auto orig = r.detach();
+    t << is_true<assert>( copy != nullptr && orig != nullptr ) << FAS_FL;
+    t << stop;
+    t << is_true<expect>( copy->data == orig->data ) << FAS_FL;
+  }
+}
+
+// Данные 0,100,0,100,... не должны ломаться при сжатии (оба режима)
+UNIT(reducer_moire_pattern, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  std::vector<value_type> in;
+  for ( size_t i = 0; i < 640; ++i )
+    in.push_back( i % 2 == 0 ? 0 : 100 );
+  for ( auto m : { reducer_options::mode::sorting, reducer_options::mode::nth } )
+  {
+    auto out = reduce_with( m, 64, 8, in );
+    t << equal<expect>( out.size(), 64ul ) << FAS_FL;
+    size_t zeros = static_cast<size_t>( std::count( out.begin(), out.end(), 0 ) );
+    t << equal<expect>( zeros, 32ul ) << FAS_FL;
+  }
+}
+
+// get_reduced() на копии должен давать тот же результат, что и detach()
+// на оригинале, даже если режим переключился адаптивно
+UNIT(reducer_clone_keeps_mode, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  reducer_options ro;
+  ro.reducer_limit = 64;
+  ro.reducer_levels = 8;
+  ro.reducer_mode = reducer_options::mode::adapt;
+  ro.initial_mode = reducer_options::mode::sorting;
+  reducer r(ro);
+  // Первое окно в режиме sorting, после reduce режим становится nth
+  for ( auto v : random_values( 512, 1 ) )
+    r.add( v, 1 );
+  r.detach();
+
+  auto in = random_values( 512, 2 );
+  for ( auto v : in )
+    r.add( v, 1 );
+  auto copy = r.get_reduced();
+  auto original = r.detach();
+  t << is_true<assert>( copy!=nullptr && original!=nullptr ) << FAS_FL;
+  t << equal<expect>( copy->data == original->data, true ) << FAS_FL;
+  t << equal<expect>( original->data == reference_reduce( in, 64, 8 ), true ) << FAS_FL;
+}
+
 }
 
 BEGIN_SUITE(reducer, "")
@@ -501,5 +770,12 @@ BEGIN_SUITE(reducer, "")
   ADD_UNIT(array_reducer_1_2_144)
   ADD_UNIT(array_reducer_43_29_13)
   ADD_UNIT(array_reducer_33_11_1333)
+  ADD_UNIT(reducer_nth_equals_sorting)
+  ADD_UNIT(reducer_reservoir_lossy)
+  ADD_UNIT(reducer_reservoir_trend)
+  ADD_UNIT(reducer_reservoir_quality)
+  ADD_UNIT(reducer_reservoir_deterministic)
+  ADD_UNIT(reducer_moire_pattern)
+  ADD_UNIT(reducer_clone_keeps_mode)
 END_SUITE(reducer)
 

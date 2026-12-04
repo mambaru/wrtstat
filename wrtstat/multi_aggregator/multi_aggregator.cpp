@@ -111,6 +111,8 @@ size_t multi_aggregator::get_pos_( const std::string& name) const
 
 void multi_aggregator::initialize_()
 {
+  if ( _opt.hash_size == 0 )
+    _opt.hash_size = 1;
   _mutex_list.resize( _opt.hash_size);
   _aggregator_list.resize( _opt.hash_size);
   std::generate(std::begin(_mutex_list), std::end(_mutex_list), []() noexcept {

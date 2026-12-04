@@ -108,13 +108,18 @@ private:
     bool summary_size
   );
 
-  void pop_(named_aggregated_list* ag_list, aggregated_ptr (aggregator_type::*pop_fun)(), bool force ) const;
+  void pop_(named_aggregated_list* ag_list, bool force ) const;
+
+  // Вызывать под блокировкой _mutex
+  aggregator_ptr find_(const std::string& name, id_t* id) const;
 private:
   mutable mutex_type _mutex;
+  std::mutex _enable_mutex;
   aggregator_options _opt;
+  // _pool объявлен раньше _agarr: аллокаторы агрегаторов ссылаются на пул
+  pool<mutex_type> _pool;
   aggregator_list _agarr;
   dict _dict;
-  pool<mutex_type> _pool;
   bool _enabled = true;
   initializer_fun_t initializer_ = nullptr;
 };

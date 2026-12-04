@@ -8,7 +8,18 @@
 
 Библиотека общего назначения на C++ для сбора и агрегации числовых метрик (временные окна, lossy-сэмплирование, перцентили).
 
-* [Документация](docs-md/README.md).
+* [Документация](docs-md/README.md):
+  [основной алгоритм](docs-md/algorithm.md),
+  [архитектура](docs-md/architecture.md),
+  [метры](docs-md/meters.md),
+  [справочник по API](docs-md/api.md),
+  [конфигурация](docs-md/configuration.md),
+  [мульти-агрегатор](docs-md/multi-aggregator.md),
+  [пакер](docs-md/packer.md),
+  [многопоточность](docs-md/concurrency.md),
+  [ограничения](docs-md/limitations.md),
+  [сборка](docs-md/build.md).
+* [История изменений](CHANGELOG.md).
 * Документация [doxygen](https://mambaru.github.io/wrtstat/index.html).
 * Репозитарий на [github.com](https://github.com/mambaru/wrtstat).
 * Отчет [coverage](https://mambaru.github.io/wrtstat/cov-report/index.html)

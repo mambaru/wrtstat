@@ -10,6 +10,7 @@ add_executable(
     multi_aggregator_suite.cpp
     packer_suite.cpp
     options_suite.cpp
+    regression_suite.cpp
 )
 
 target_link_libraries(test_wrtstat PUBLIC wrtstat fas::testing)

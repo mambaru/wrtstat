@@ -40,6 +40,53 @@ UNIT(packer_recompact2, "")
   t << equal<expect, std::string>("xname~~name1~~ name ~~name2~~name3~~name", req.data[2].name) << FAS_FL;
 }
 
+UNIT(packer_recompact_errors, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  request::multi_push empty;
+  t << is_true<expect>( basic_packer::recompact(&empty, nullptr) ) << FAS_FL;
+
+  std::string err;
+  request::multi_push no_sep;
+  no_sep.sep.clear();
+  no_sep.legend = {"name"};
+  no_sep.data.resize(1);
+  no_sep.data[0].name = "0";
+  t << is_false<expect>( basic_packer::recompact(&no_sep, &err) ) << FAS_FL;
+  t << equal<expect, std::string>( err, "Separator not specified" ) << FAS_FL;
+
+  request::multi_push bad_name;
+  bad_name.legend = {"name"};
+  bad_name.data.resize(1);
+  bad_name.data[0].name = "abc";
+  t << is_false<expect>( basic_packer::recompact(&bad_name, &err) ) << FAS_FL;
+  t << equal<expect, std::string>( err, "Invalid compact name format" ) << FAS_FL;
+
+  request::multi_push bad_index;
+  bad_index.legend = {"name"};
+  bad_index.data.resize(1);
+  bad_index.data[0].name = "5";
+  t << is_false<expect>( basic_packer::recompact(&bad_index, &err) ) << FAS_FL;
+  t << equal<expect, std::string>( err, "Invalid legend or compact name format" ) << FAS_FL;
+
+  request::multi_push bad_tilde;
+  bad_tilde.legend = {"name"};
+  bad_tilde.data.resize(1);
+  bad_tilde.data[0].name = "0!";
+  t << is_false<expect>( basic_packer::recompact(&bad_tilde, &err) ) << FAS_FL;
+  t << equal<expect, std::string>( err, "Invalid compact name format (~ expected)" ) << FAS_FL;
+
+  request::multi_push ok;
+  ok.legend = {"name"};
+  ok.data.resize(1);
+  ok.data[0].name = "0";
+  t << is_true<expect>( basic_packer::recompact(&ok, nullptr) ) << FAS_FL;
+  t << equal<expect, std::string>( ok.data[0].name, "name" ) << FAS_FL;
+  t << nothing;
+}
+
 UNIT(packer_compact1, "")
 {
   using namespace fas::testing;
@@ -257,6 +304,7 @@ UNIT(basic_packer2, "")
 BEGIN_SUITE(packer, "")
   ADD_UNIT(packer_recompact1)
   ADD_UNIT(packer_recompact2)
+  ADD_UNIT(packer_recompact_errors)
   ADD_UNIT(packer_compact1)
   ADD_UNIT(push_top1)
   ADD_UNIT(basic_packer1)

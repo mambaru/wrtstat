@@ -1,4 +1,5 @@
 #include "aggregator_mt.hpp"
+#include <vector>
 
 namespace wrtstat {
 
@@ -6,7 +7,29 @@ aggregator_mt::aggregator_mt(time_type ts_now, const options_type& opt, const al
   : basic_aggregator(ts_now, opt, a)
 {
 }
-  
+
+template<typename F>
+bool aggregator_mt::call_unlocked_(const aggregated_handler& handler, F f)
+{
+  if ( handler == nullptr )
+  {
+    std::lock_guard<mutex_type> lk(_mutex);
+    return f(nullptr);
+  }
+
+  // Обработчик вызывается после снятия блокировки: он может обращаться к этому же агрегатору
+  std::vector<aggregated_ptr> ready;
+  bool res = false;
+  {
+    std::lock_guard<mutex_type> lk(_mutex);
+    res = f([&ready](aggregated_ptr ag){ ready.push_back( std::move(ag) ); });
+  }
+
+  for (auto& ag : ready)
+    handler( std::move(ag) );
+  return res;
+}
+
 bool aggregator_mt::add(time_type ts_now, value_type v, size_type count)
 {
   std::lock_guard<mutex_type> lk(_mutex);
@@ -25,22 +48,25 @@ bool aggregator_mt::add( const reduced_data& v)
   return basic_aggregator::add(v);
 }
 
-bool aggregator_mt::push( time_type ts_now, value_type v, size_type count, aggregated_handler handler)
+bool aggregator_mt::push( time_type ts_now, value_type v, size_type count, const aggregated_handler& handler)
 {
-  std::lock_guard<mutex_type> lk(_mutex);
-  return basic_aggregator::push(ts_now, v, count, handler);
+  return this->call_unlocked_(handler, [&](const aggregated_handler& h){
+    return basic_aggregator::push(ts_now, v, count, h);
+  });
 }
 
-bool aggregator_mt::push( time_type ts_now, const data_type& v, size_type count, aggregated_handler handler)
+bool aggregator_mt::push( time_type ts_now, const data_type& v, size_type count, const aggregated_handler& handler)
 {
-  std::lock_guard<mutex_type> lk(_mutex);
-  return basic_aggregator::push(ts_now, v, count, handler);
+  return this->call_unlocked_(handler, [&](const aggregated_handler& h){
+    return basic_aggregator::push(ts_now, v, count, h);
+  });
 }
 
-bool aggregator_mt::push( const reduced_data& v, aggregated_handler handler)
+bool aggregator_mt::push( const reduced_data& v, const aggregated_handler& handler)
 {
-  std::lock_guard<mutex_type> lk(_mutex);
-  return basic_aggregator::push(v, handler);
+  return this->call_unlocked_(handler, [&](const aggregated_handler& h){
+    return basic_aggregator::push(v, h);
+  });
 }
 
 aggregator_mt::aggregated_ptr aggregator_mt::pop()
@@ -68,10 +94,11 @@ bool aggregator_mt::separate(bool force)
 }
 
 
-bool aggregator_mt::separate(time_type ts_now, aggregated_handler handler, bool force)
+bool aggregator_mt::separate(time_type ts_now, const aggregated_handler& handler, bool force)
 {
-  std::lock_guard<mutex_type> lk(_mutex);
-  return basic_aggregator::separate(ts_now, handler, force);
+  return this->call_unlocked_(handler, [&](const aggregated_handler& h){
+    return basic_aggregator::separate(ts_now, h, force);
+  });
 }
 
 void aggregator_mt::enable(bool value)

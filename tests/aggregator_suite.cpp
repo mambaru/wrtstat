@@ -136,6 +136,43 @@ UNIT(aggregator_outgoing_reduced, "")
   t << nothing;
 }
 
+UNIT(aggregator_mt_push_variants, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  aggregator_options opt;
+  opt.resolution = resolutions::none;
+  opt.aggregation_step_ts = 10;
+  auto ag = std::make_shared<aggregator_mt>(0, opt);
+
+  size_t calls = 0;
+  aggregator_mt::aggregated_handler handler = [&calls](aggregator_mt::aggregated_ptr) noexcept { ++calls; };
+
+  data_type values = {1, 2, 3};
+  t << is_true<expect>( ag->add(0, values, values.size()) ) << FAS_FL;
+  t << is_true<expect>( ag->push(0, values, values.size(), handler) ) << FAS_FL;
+
+  reduced_data rd;
+  rd.ts = 0;
+  rd.count = 1;
+  rd.data = {4};
+  t << is_true<expect>( ag->add(rd) ) << FAS_FL;
+  t << is_true<expect>( ag->push(rd, handler) ) << FAS_FL;
+
+  auto data_pusher = ag->create_data_pusher(handler);
+  data_type more = {5, 6};
+  data_pusher(0, std::move(more), 2);
+
+  auto reduced_pusher = ag->create_reduced_pusher(handler);
+  reduced_pusher(rd);
+
+  t << is_true<expect>( ag->push(10, values, values.size(), handler) ) << FAS_FL;
+  t << is_true<expect>( calls > 0 ) << FAS_FL;
+  t << is_true<expect>( ag->separate(20, handler, true) ) << FAS_FL;
+  t << nothing;
+}
+
 UNIT(reduced_info_merge, "")
 {
   using namespace fas::testing;
@@ -219,6 +256,7 @@ BEGIN_SUITE(aggregator, "")
   ADD_UNIT(aggregator2)
   ADD_UNIT(aggregator_current)
   ADD_UNIT(aggregator_outgoing_reduced)
+  ADD_UNIT(aggregator_mt_push_variants)
   ADD_UNIT(reduced_info_merge)
   ADD_UNIT(aggregated_info_merge)
 END_SUITE(aggregator)

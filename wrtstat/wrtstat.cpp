@@ -57,7 +57,8 @@ void wrtstat::fake_implementations_()
 
 wrtstat::~wrtstat()
 {
-  this->force_pushout();
+  // force_pushout отдаёт не более одного окна на агрегатор за вызов, поэтому повторяем до исчерпания
+  while ( this->force_pushout() != 0 ) {}
 }
 
 wrtstat::wrtstat(const options_type& opt )
@@ -333,23 +334,11 @@ aggregated_data::handler wrtstat::make_handler_( id_t id ) const
 {
     if (id == bad_id || _handler==nullptr)
       return nullptr;
-    std::string name;
-    return [name, id, this] ( aggregated_data::ptr ag) mutable
-    {
-      if (id != bad_id)
-      {
-        if ( name.empty() )
-        {
-          name = _registry->get_name(id);
-          if ( name.empty() )
-          {
-            id = bad_id;
-            return;
-          }
-        }
-        this->_handler( name, std::move(ag) );
-      }
-    };
+    // Имя определяется при создании: обработчик не должен обращаться к блокировке реестра.
+    std::string name = _registry->get_name(id);
+    if ( name.empty() )
+      return nullptr;
+    return this->make_handler_(name);
 }
 
 aggregated_data::handler wrtstat::make_handler_( const std::string& name) const

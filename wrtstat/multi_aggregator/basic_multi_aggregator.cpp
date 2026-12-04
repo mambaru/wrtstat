@@ -31,10 +31,14 @@ bool basic_multi_aggregator::push( const std::string& name, const reduced_data& 
       )  
     ).first;
   }
-  return itr->second->push(v, [handler, &name](aggregated_data::ptr ag){
+  // Без обработчика окно остаётся в агрегаторе, и его забирает pushout()
+  if ( handler == nullptr )
+    return itr->second->add(v);
+  // обработчик вызывается синхронно внутри push, поэтому захват по ссылке безопасен
+  return itr->second->push(v, [&handler, &name](aggregated_data::ptr ag){
     auto p = std::make_unique<request::push>();
     p->name = name;
-    static_cast<reduced_data&>(*p) = std::move(*ag);
+    static_cast<aggregated_data&>(*p) = std::move(*ag);
     handler(std::move(p));
   } );
 }
@@ -81,7 +85,11 @@ void basic_multi_aggregator::force_pushout(const push_handler& handler)
 {
   for ( auto& item : _aggregator_map )
   {
-    if ( aggregated_data::ptr ag = item.second->force_pop() )
+    // Сначала закрытое окно из очереди (если push вызывали без обработчика), затем накапливаемое
+    aggregated_data::ptr ag = item.second->pop();
+    if ( ag == nullptr )
+      ag = item.second->force_pop();
+    if ( ag != nullptr )
     {
       auto p = std::make_unique<request::push>();
       p->name = item.first;

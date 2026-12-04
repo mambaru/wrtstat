@@ -42,11 +42,13 @@ bool basic_aggregator::add(time_type ts_now, value_type v, size_type count)
   return true;
 }
 
-bool basic_aggregator::push( time_type ts_now, value_type v, size_type count, aggregated_handler handler)
+bool basic_aggregator::push( time_type ts_now, value_type v, size_type count, const aggregated_handler& handler)
 {
   if ( !_enabled )
     return true;
-  if ( handler == nullptr )
+  // ts выравнивается один раз, чтобы граница интервала не сдвинулась между проверкой и добавлением
+  ts_now = _sep.get_ts(ts_now);
+  if ( handler == nullptr || ts_now < _sep.next_time() )
     return this->add(ts_now, v, count);
   return _sep.push(ts_now, v, count, std::bind(&basic_aggregator::push_handler_,  this, std::placeholders::_1, handler));
 }
@@ -64,14 +66,14 @@ bool basic_aggregator::add(time_type ts_now, const data_type& v, size_type count
   return true;
 }
 
-bool basic_aggregator::push( time_type ts_now, const data_type& v, size_type count, aggregated_handler handler)
+bool basic_aggregator::push( time_type ts_now, const data_type& v, size_type count, const aggregated_handler& handler)
 {
   if ( !_enabled )
     return true;
 
-  if ( handler == nullptr )
+  ts_now = _sep.get_ts(ts_now);
+  if ( handler == nullptr || ts_now < _sep.next_time() )
     return this->add(ts_now, v, count);
-
 
   return _sep.push(ts_now, v, count, std::bind(&basic_aggregator::push_handler_,  this, std::placeholders::_1, handler));
 }
@@ -86,12 +88,12 @@ bool basic_aggregator::add( const reduced_data& v)
   return true;
 }
 
-bool basic_aggregator::push( const reduced_data& v, aggregated_handler handler)
+bool basic_aggregator::push( const reduced_data& v, const aggregated_handler& handler)
 {
   if ( !_enabled )
     return true;
 
-  if ( handler == nullptr )
+  if ( handler == nullptr || ( v.ts != 0 && _sep.get_ts(v.ts) < _sep.next_time() ) )
     return this->add(v);
 
   return _sep.push(v, std::bind(&basic_aggregator::push_handler_,  this, std::placeholders::_1, handler));
@@ -103,9 +105,11 @@ bool basic_aggregator::separate(bool force)
   return this->separate(0 /*now*/, nullptr, force);
 }
 
-bool basic_aggregator::separate(time_type ts_now, aggregated_handler handler, bool force)
+bool basic_aggregator::separate(time_type ts_now, const aggregated_handler& handler, bool force)
 {
-  bool res = _sep.separate(ts_now, handler, force);
+  bool res = handler == nullptr
+    ? _sep.separate(ts_now, nullptr, force)
+    : _sep.separate(ts_now, std::bind(&basic_aggregator::push_handler_,  this, std::placeholders::_1, handler), force);
   this->aggregate0_();
   return res;
 }
@@ -154,7 +158,8 @@ void basic_aggregator::calc_perc(aggregated_data& d)
     d.perc80 = self::nth_(80, off, d.data);
     d.perc95 = self::nth_(95, off, d.data);
     d.perc99 = self::nth_(99, off, d.data);
-    d.perc100 = d.data[ s - 1 ];
+    // после nth_element хвост не упорядочен, последний элемент не обязательно максимальный
+    d.perc100 = *std::max_element(d.data.begin() + static_cast<std::ptrdiff_t>(off), d.data.end());
   }
 }
 
@@ -179,7 +184,7 @@ size_t basic_aggregator::size(size_t* data_size, size_t* capacity) const
   if ( capacity!=nullptr )
   {
     for (const auto& i : _ag_list)
-      *capacity += i->data.size();
+      *capacity += i->data.capacity();
   }
   _sep.size(data_size, capacity);
   return this->size();
@@ -190,54 +195,41 @@ void basic_aggregator::clear( time_type ts_now )
 {
   _sep.clear(ts_now);
   _ag_list.clear();
-  _id.reset();
+  // новый идентификатор: старые pusher'ы отключаются, новые работают
+  _id = std::make_shared<int>(1);
 }
 
 value_type basic_aggregator::nth_(size_type perc, size_type& off, data_type& d)
 {
   data_type::iterator beg = d.begin() + static_cast<std::ptrdiff_t>(off);
   data_type::iterator nth = d.begin() + static_cast<std::ptrdiff_t>( d.size()*perc/100 );
-  data_type::difference_type dist = std::distance(beg, nth );
-  if ( dist < 0 )
+  if ( nth < beg )
     return *beg;
 
-  off = static_cast<size_type>(dist);
   std::nth_element(beg, nth, d.end());
+  off = static_cast<size_type>( std::distance(d.begin(), nth) );
   return *nth;
 }
 
 size_t basic_aggregator::reduce_(data_type& d) const
 {
-  if ( _outgoing_reduced_size==0 || d.size() <= _outgoing_reduced_size)
+  const size_type n = d.size();
+  const size_type m = _outgoing_reduced_size;
+  if ( m == 0 || n <= m )
     return 0;
 
-  size_type i = 0;
-  auto beg = d.begin();
-  auto end = d.end();
-  if ( _outgoing_reduced_size*2 > d.size() )
-  {
-    // 300 ~ 400
-    // Удаляем каждый N элемент
-    size_type step = d.size() / ( d.size() - _outgoing_reduced_size );
-    end = std::remove_if( beg, end, [&i, step](const value_type&) {
-      return (i++)%step==0;
-    });
-  }
-  else
-  {
-    // 50 - 400
-    // Оставляем каждый N элемент
-    size_type step = d.size() / _outgoing_reduced_size;
-    end = std::remove_if( beg, end, [&i, step](const value_type&) {
-      return (i++)%step!=0;
-    });
-  }
-  auto dist = std::distance( beg, end);
-  auto deleted = std::distance( end, d.end() );
-  if ( dist > 0 && static_cast<size_t>(dist) < d.size()  )
-    d.resize( static_cast<size_t>(dist), 0 );
-
-  return static_cast<size_t>(deleted);
+  // Оставляем ровно m элементов с рангами 0, n/m, 2n/m, ... (по возрастанию).
+  // Выбор идет по рангам, а не по позициям в массиве, поэтому результат не
+  // зависит ни от порядка элементов в d, ни от числа уровней reducer.
+  //
+  // Для типичных размеров (n <= reducer_limit, m порядка 100) полная сортировка
+  // быстрее цепочки std::nth_element (каждый вызов линеен по остатку массива,
+  // итого O(n*m)) и не медленнее рекурсивного выбора нескольких рангов.
+  std::sort( d.begin(), d.end() );
+  for ( size_type k = 0; k < m; ++k )
+    d[k] = d[ k * n / m ]; // индекс чтения k*n/m не меньше индекса записи k: нужные элементы не затираются
+  d.resize( m );
+  return n - m;
 }
 
 void basic_aggregator::aggregate0_()
@@ -250,35 +242,13 @@ void basic_aggregator::aggregate0_()
   }
 }
 
-void basic_aggregator::aggregate1_(aggregated_handler handler)
-{
-  while (auto sep = _sep.pop() )
-  {
-    aggregated_ptr ag = this->aggregate2_( std::move(sep) );
-    this->reduce_(ag->data);
-    handler( std::move(ag) );
-  }
-}
-
-
-
 basic_aggregator::aggregated_ptr basic_aggregator::aggregate2_(reduced_ptr d)
 {
   if ( d==nullptr )
     return nullptr;
 
-  aggregated_ptr& res = d;
-  size_t s = res->data.size();
-  if ( s!=0 )
-  {
-    size_type off = 0;
-    res->perc50 = self::nth_(50, off, res->data);
-    res->perc80 = self::nth_(80, off, res->data);
-    res->perc95 = self::nth_(95, off, res->data);
-    res->perc99 = self::nth_(99, off, res->data);
-    res->perc100 = res->data[ s - 1 ];
-  }
-  return std::move(res);
+  self::calc_perc(*d);
+  return d;
 }
 
 void basic_aggregator::push_handler_( aggregated_ptr ag, aggregated_handler handler)
