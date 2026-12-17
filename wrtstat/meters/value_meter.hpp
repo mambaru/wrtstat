@@ -39,6 +39,7 @@ public:
     if ( _meter_fun == nullptr )
       return;
     _meter_fun( ts_now, _value, _count );
+    _meter_fun = nullptr;
   }
 
   void push()

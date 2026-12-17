@@ -39,15 +39,28 @@ bool load_options(const std::string& path_or_json, wrtstat_options* opt, std::st
  
   wrtstat_options_json::serializer()(*opt, jsonstr.begin(), jsonstr.end(), &er);
   
-  if ( !er )
-    return true;
-  
-  if ( err==nullptr )
+  if ( er )
+  {
+    if ( err!=nullptr )
+      *err = wjson::strerror::message_trace(er, jsonstr.begin(), jsonstr.end());
     return false;
-  
-  *err = wjson::strerror::message_trace(er, jsonstr.begin(), jsonstr.end());
-  
-  return false;
+  }
+
+  if ( opt->aggregation_step_ts <= 0 )
+  {
+    if ( err!=nullptr )
+      *err = "aggregation_step_ts must be greater than zero";
+    return false;
+  }
+
+  if ( opt->soiled_start_ts < 0 )
+  {
+    if ( err!=nullptr )
+      *err = "soiled_start_ts must not be negative";
+    return false;
+  }
+
+  return true;
 }
 
 wrtstat_options load_options(const std::string& path_or_json, std::string* err)

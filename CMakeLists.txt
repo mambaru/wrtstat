@@ -1,10 +1,17 @@
 cmake_minimum_required(VERSION 3.10)
-project(wrtstat VERSION "0.9.8")
+project(wrtstat VERSION "0.9.9")
 
 include(cmake/ci.cmake)
 
 wci_submodule(NAME faslib)
 wci_submodule(NAME wjson)
+
+# Атомарные счетчики gcov: без них многопоточные тесты (registry_pool_stress)
+# теряют обновления и lcov получает отрицательные счетчики строк.
+# Флаг добавляется после сабмодулей, поэтому их сборка не меняется.
+if ( CODE_COVERAGE AND "${CMAKE_CXX_COMPILER_ID}" STREQUAL "GNU" )
+  add_compile_options(-fprofile-update=atomic)
+endif()
 
 add_subdirectory(wrtstat)
 

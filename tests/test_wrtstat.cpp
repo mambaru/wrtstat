@@ -9,4 +9,5 @@ BEGIN_TEST
   RUN_SUITE(json)
   RUN_SUITE(packer)
   RUN_SUITE(options)
+  RUN_SUITE(regression)
 END_TEST

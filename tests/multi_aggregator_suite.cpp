@@ -90,10 +90,71 @@ UNIT(multi_aggregator_pushout, "")
   t << nothing;
 }
 
+UNIT(multi_aggregator_pushout_and_size, "")
+{
+  using namespace fas::testing;
+  using namespace wrtstat;
+
+  multi_aggregator_options opt;
+  opt.resolution = resolutions::none;
+  opt.aggregation_step_ts = 10;
+  opt.hash_size = 4;
+  multi_aggregator agh(opt);
+
+  reduced_data rd;
+  rd.ts = 0;
+  rd.count = 2;
+  rd.data = {1, 2};
+
+  request::push req;
+  req.name = "metric";
+  static_cast<reduced_data&>(req) = rd;
+  agh.push(req, [](request::push::ptr) noexcept {});
+
+  request::multi_push batch;
+  batch.data.push_back(req);
+  batch.data.back().name = "other";
+  t << is_true<expect>( agh.multi_push(batch, [](request::push::ptr) noexcept {}) ) << FAS_FL;
+
+  rd.ts = 10;
+  agh.push("metric", rd, [](request::push::ptr) noexcept {});
+
+  size_t data_size = 0;
+  size_t capacity = 0;
+  t << is_true<expect>( agh.size(&data_size, &capacity) >= 2ul ) << FAS_FL;
+  t << is_true<expect>( data_size > 0 ) << FAS_FL;
+
+  reduced_data queued = rd;
+  queued.ts = 0;
+  agh.push("queued", queued, nullptr);
+  queued.ts = 10;
+  agh.push("queued", queued, nullptr);
+
+  size_t pushed = 0;
+  agh.pushout([&pushed](request::push::ptr p) noexcept
+  {
+    if ( p != nullptr && p->name == "queued" )
+      ++pushed;
+  });
+  t << equal<expect, size_t>( pushed, 1ul ) << FAS_FL;
+
+  multi_aggregator moved(std::move(agh));
+  multi_aggregator assigned(opt);
+  assigned = std::move(moved);
+  assigned.force_pushout([&pushed](request::push::ptr p) noexcept
+  {
+    if ( p != nullptr )
+      ++pushed;
+  });
+  t << is_true<expect>( pushed > 0 ) << FAS_FL;
+  t << nothing;
+}
+
 }
 
 BEGIN_SUITE(multi_aggregator, "")
   ADD_UNIT(multi_aggregator1)
   ADD_UNIT(multi_aggregator_del)
   ADD_UNIT(multi_aggregator_pushout)
+  ADD_UNIT(multi_aggregator_pushout_and_size)
 END_SUITE(multi_aggregator)

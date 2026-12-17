@@ -4,17 +4,17 @@ namespace wrtstat {
 
 separator::separator( time_type ts_now, const separator_options& opt, const allocator& a )
   : _reducer(opt, a)
-  , _step_ts(opt.aggregation_step_ts)
+  , _step_ts(opt.aggregation_step_ts > 0 ? opt.aggregation_step_ts : 1)
   , _next_time(0)
   , _resolution(opt.resolution)
 {
   ts_now = this->get_ts(ts_now);
-  if ( opt.soiled_start_ts!=0 )
+  if ( opt.soiled_start_ts > 0 )
   {
     size_t rnd = static_cast<size_t>(std::rand());
     ts_now -= time_type(rnd*rnd) % opt.soiled_start_ts;
   }
-  _next_time = ts_now + opt.aggregation_step_ts;
+  _next_time = ts_now + _step_ts;
 }
 
 const separator::reducer_type& separator::get_reducer() const
@@ -157,7 +157,7 @@ bool separator::separate(time_type ts_now, aggregated_handler handler, bool forc
   if ( !force && ts_now < _next_time )
     return false;
 
-  while ( _next_time <= ts_now )
+  if ( _next_time <= ts_now )
   {
     if ( auto res = _reducer.detach() )
     {
@@ -167,7 +167,8 @@ bool separator::separate(time_type ts_now, aggregated_handler handler, bool forc
       else
         _sep_list.push_back( std::move(res) );
     }
-    _next_time += _step_ts;
+    // Промежуточные интервалы пусты: сдвигаем сразу на нужное число шагов
+    _next_time += ( (ts_now - _next_time) / _step_ts + 1 ) * _step_ts;
   }
   return true;
 }

@@ -234,6 +234,131 @@ UNIT(wrtstat_pushout, "")
   t << nothing;
 }
 
+UNIT(wrtstat_meters_and_queries, "")
+{
+  using namespace fas::testing;
+
+  wrtstat::wrtstat::options_type opt;
+  opt.resolution = wrtstat::resolutions::none;
+  opt.aggregation_step_ts = 10;
+  wrtstat::wrtstat stat(opt);
+  stat.set_initializer([](const std::string&, wrtstat::reduced_data* rd) noexcept
+  {
+    rd->ts = 0;
+    rd->count = 1;
+    rd->data = {1};
+    return true;
+  });
+
+  const wrtstat::wrtstat::prefix_list_t prefixes = {"p."};
+  {
+    auto meter = stat.create_time_multi_meter<std::chrono::milliseconds>(prefixes, "lat");
+    auto point = meter.create(1u);
+    (void)point;
+  }
+  {
+    auto meter = stat.create_size_multi_meter(prefixes, "bytes");
+    auto point = meter.create(8);
+    (void)point;
+  }
+  {
+    auto meter = stat.create_value_multi_meter(prefixes, "value");
+    auto point = meter.create(3, 1u);
+    (void)point;
+  }
+
+  wrtstat::id_t size_id = stat.create_aggregator("raw_size", 0);
+  {
+    auto meter = stat.create_size_meter(size_id);
+    auto point = meter.create(4);
+    t << equal<expect>( point.get_size(), 4 ) << FAS_FL;
+  }
+  {
+    auto meter = stat.create_size_meter("named_size");
+    auto point = meter.create(5);
+    (void)point;
+  }
+
+  wrtstat::id_t time_id = stat.create_aggregator("raw_time", 0);
+  {
+    auto meter = stat.create_time_meter<std::chrono::milliseconds>(time_id);
+    auto point = meter.create(1);
+    point.push(0);
+  }
+  {
+    auto meter = stat.create_value_meter(stat.create_aggregator("raw_value", 0));
+    auto point = meter.create(7, 1);
+    point.push(0);
+  }
+
+  {
+    auto meter = stat.create_composite_meter<std::chrono::milliseconds>("span", "read", "write", true);
+    auto point = meter.create(1, 10, 20, 5);
+    point.set_read_size(11);
+    point.set_write_size(21);
+  }
+  {
+    auto meter = stat.create_composite_multi_meter<std::chrono::milliseconds>(
+      prefixes, "span", "read", "write", false);
+    auto point = meter.create(1u, 1, 1);
+    (void)point;
+  }
+
+  size_t calls = 0;
+  wrtstat::size_meter::meter_fun_t size_fun =
+    [&calls](wrtstat::time_type, wrtstat::value_type, wrtstat::size_type) noexcept { ++calls; };
+  wrtstat::size_meter sizes(size_fun, wrtstat::resolutions::none);
+  auto shared_size = sizes.create_shared(2);
+  shared_size->set_size(9);
+  t << equal<expect>( shared_size->get_size(), 9 ) << FAS_FL;
+  auto cloned_size = shared_size->clone(3);
+  cloned_size.reset();
+  shared_size->reset();
+  shared_size->reset(size_fun, 4);
+  shared_size->push(0);
+  shared_size->push(0);
+
+  wrtstat::time_meter<std::chrono::milliseconds>::meter_fun_t time_fun =
+    [&calls](wrtstat::time_type, wrtstat::value_type, wrtstat::size_type) noexcept { ++calls; };
+  wrtstat::time_meter<std::chrono::milliseconds> times(time_fun, wrtstat::resolutions::none);
+  auto time_point = times.create(2);
+  auto cloned_time = time_point.clone(1);
+  cloned_time.push(0);
+  time_point.reset();
+  time_point.reset(time_fun, 1);
+  auto shared_time = times.create_shared(1);
+  shared_time->push(0);
+  shared_time->push(0);
+
+  wrtstat::composite_meter<std::chrono::milliseconds>::meter_fun_t composite_fun =
+    [&calls](wrtstat::time_type, wrtstat::value_type, wrtstat::size_type,
+             wrtstat::value_type, wrtstat::value_type) noexcept { ++calls; };
+  wrtstat::composite_meter<std::chrono::milliseconds> composites(composite_fun, wrtstat::resolutions::none);
+  auto composite_point = composites.create(1, 2, 3, 5);
+  t << equal<expect>( composite_point.get_read_size(), 2 ) << FAS_FL;
+  auto shared_composite = composites.create_shared(1, 0, 0, 1);
+  shared_composite->push(0);
+
+  for (int i = 0; i < 10; ++i)
+    stat.add(time_id, i, static_cast<wrtstat::value_type>(i), 1);
+  stat.add(time_id, 10, 10, 1);
+  auto popped = stat.pop(time_id);
+  t << is_true<assert>( popped != nullptr ) << FAS_FL;
+  t << stop;
+  t << equal<expect>( popped->ts, 0 ) << FAS_FL;
+
+  wrtstat::wrtstat::named_aggregated_list list;
+  stat.pop_all(&list);
+
+  t << equal<expect>( stat.now(), 0 ) << FAS_FL;
+  t << equal<expect>( stat.now(wrtstat::time_type(0)), 0 ) << FAS_FL;
+  t << equal<expect>( stat.now(wrtstat::resolutions::none), 0 ) << FAS_FL;
+  t << is_true<expect>( stat.registry().aggregators_count() > 0 ) << FAS_FL;
+  t << is_true<expect>( calls > 0 ) << FAS_FL;
+  (void)stat.pushout();
+  t << nothing;
+}
+
 UNIT(wrtstat_no_handler, "")
 {
   using namespace fas::testing;
@@ -263,6 +388,7 @@ BEGIN_SUITE(wrtstat, "")
   ADD_UNIT(wrtstat_del_pop_all)
   ADD_UNIT(wrtstat_enable)
   ADD_UNIT(wrtstat_pushout)
+  ADD_UNIT(wrtstat_meters_and_queries)
   ADD_UNIT(wrtstat_no_handler)
 END_SUITE(wrtstat)
 

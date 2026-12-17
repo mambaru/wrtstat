@@ -27,11 +27,11 @@ public:
 
   bool add( const reduced_data& v);
 
-  bool push( time_type ts_now, value_type v, size_type count, aggregated_handler handler);
+  bool push( time_type ts_now, value_type v, size_type count, const aggregated_handler& handler);
 
-  bool push( time_type ts_now, const data_type& v, size_type count, aggregated_handler handler);
+  bool push( time_type ts_now, const data_type& v, size_type count, const aggregated_handler& handler);
 
-  bool push( const reduced_data& v, aggregated_handler handler);
+  bool push( const reduced_data& v, const aggregated_handler& handler);
 
   aggregated_ptr pop();
 
@@ -41,7 +41,7 @@ public:
 
   bool separate(bool force = false);
 
-  bool separate(time_type ts_now, aggregated_handler handler, bool force);
+  bool separate(time_type ts_now, const aggregated_handler& handler, bool force);
 
   void enable(bool value);
 
@@ -64,6 +64,9 @@ public:
   void clear(time_type ts_now);
 
 private:
+  template<typename F>
+  bool call_unlocked_(const aggregated_handler& handler, F f);
+
   mutable mutex_type _mutex;
 };
 
