@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.10)
-project(wrtstat VERSION "0.9.9")
+project(wrtstat VERSION "0.9.11")
 
 include(cmake/ci.cmake)
 
