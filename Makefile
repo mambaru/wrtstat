@@ -12,7 +12,6 @@ help:
 	@echo "	make debug"
 	@echo "	make paranoid"
 	@echo "	make paranoid-tests"
-	@echo "	make tag"
 	@echo "	make coverage"
 	@echo "	make coverage-report"
 	@echo "	make init"
@@ -75,8 +74,6 @@ paranoid-tests: runup
 	${CMAKE} --build ./build -- $(or ${ARGS},-j$$(nproc))
 	cd build && ctest --output-on-failure
 	./external/cmake-ci/scripts/after_make.sh
-tag:
-	./external/cmake-ci/scripts/bump-tag.sh $(or ${PART},patch)
 debug: runup
 	cd build && ${CMAKE} .. -DBUILD_TESTING=ON -DCMAKE_BUILD_TYPE="Debug" -DEXTRA_WARNINGS=ON -DWCI_FETCH_LIBS=ON
 	${CMAKE} --build ./build -- $(or ${ARGS},-j$$(nproc))
@@ -86,7 +83,7 @@ coverage: runup
 	${CMAKE} --build ./build -- $(or ${ARGS},-j$$(nproc))
 	./external/cmake-ci/scripts/after_make.sh
 	cd build && ctest
-	./external/cmake-ci/scripts/coverage-report.sh build summary
+	./scripts/coverage-report.sh build summary
 coverage-report: runup
 	cd build && ${CMAKE} .. -DCODE_COVERAGE=ON -DWCI_FETCH_LIBS=ON
 	${CMAKE} --build ./build -- $(or ${ARGS},-j$$(nproc))
@@ -94,7 +91,7 @@ coverage-report: runup
 	cd build && ctest
 	mkdir -p docs
 	mkdir -p docs/html
-	./external/cmake-ci/scripts/coverage-report.sh build docs/html/cov-report
+	./scripts/coverage-report.sh build docs/html/cov-report
 clean:
 	# только сгенерированное; исходники в docs/*.md не трогаем
 	rm -rf docs/html docs/latex docs/xml docs/rtf docs/man

@@ -1,10 +1,4 @@
-# Список подавлений ложных предупреждений cppcheck относительно корня проекта.
-
-# Для конкретной строки:
-# unusedFunction:./daemon/demod.cpp:1
-
-# Для всего файла:
-# unusedFunction:./daemon/demod.cpp
-
-# Для всего проекта:
-# unusedFunction:
+unusedFunction:./wrtstat/aggregator/*
+unusedFunction:./wrtstat/multi_packer/*
+useStlAlgorithm:./wrtstat/multi_packer/*
+#unknownMacro:./wrtstat/*
